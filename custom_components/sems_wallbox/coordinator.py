@@ -18,6 +18,7 @@ from .const import CONF_STATION_ID, DEFAULT_SCAN_INTERVAL_IDLE, DEFAULT_SCAN_INT
 from .sems_api import SemsApi, OutOfRetries
 from .cloud_observation import CloudAuthenticationError
 from .cloud_data import active_session_available
+from .cloud_fields import CloudDeviceReportPoller, CloudInformationReportPoller
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +35,8 @@ class SemsUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Initialize the coordinator."""
         self._hass = hass
         self._api = api
+        self._device_report = CloudDeviceReportPoller()
+        self._information_report = CloudInformationReportPoller()
         self._station_id: str = entry.data[CONF_STATION_ID]
 
         # Options take precedence over data, then fall back to default
@@ -153,6 +156,26 @@ class SemsUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             result = {**result, "_cloud_detail_available": True}
         if last_charge:
             result.update(last_charge)
+
+        try:
+            result["_cloud_device"] = await self._device_report.async_read(
+                self._hass, self._api, self._station_id
+            )
+        except CloudAuthenticationError as err:
+            raise ConfigEntryAuthFailed("SEMS credentials were rejected") from err
+        except Exception:  # Optional counters must not discard a valid control read.
+            result["_cloud_device"] = {}
+            _LOGGER.debug("Optional SEMS+ device counters unavailable")
+
+        try:
+            result["_cloud_information"] = await self._information_report.async_read(
+                self._hass, self._api, self._station_id
+            )
+        except CloudAuthenticationError as err:
+            raise ConfigEntryAuthFailed("SEMS credentials were rejected") from err
+        except Exception:
+            result["_cloud_information"] = {}
+            _LOGGER.debug("Optional SEMS+ device information unavailable")
 
         data: dict[str, Any] = {self._station_id: result}
         _LOGGER.debug(

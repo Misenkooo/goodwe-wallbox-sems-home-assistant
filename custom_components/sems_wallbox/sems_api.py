@@ -25,6 +25,8 @@ from urllib.parse import urlsplit
 import requests
 from homeassistant import exceptions
 
+from .cloud_fields import DETAIL_FIELDS, DEVICE_FIELDS, SESSION_FIELDS, information_fields, reported_fields
+
 from .cloud_command import CloudCommandError, CloudIdentityError, CloudSettingError, SettingOutcome
 from .cloud_http import SEMS_USER_AGENT
 from .cloud_rate_limit import CloudRateLimitedError, CloudRequestGate
@@ -1079,6 +1081,9 @@ class SemsApi:
             # fall back to the stale SEMS+ workState text.
             if "vehConnStu" in raw:
                 result["vehConnStu"] = raw["vehConnStu"]
+            result["_cloud_detail"] = reported_fields(raw, DETAIL_FIELDS)
+            if isinstance(raw.get("safetyFirm"), str) and raw["safetyFirm"]:
+                result["fireware"] = raw["safetyFirm"]
             return result
 
         except (CloudAuthenticationError, CloudIdentityError, CloudRateLimitedError, BudgetCancelled, TimeoutError):
@@ -1276,6 +1281,7 @@ class SemsApi:
                 "last_charge_power": log.get("pevChar"),
                 "last_charge_duration_minutes": log.get("chargeTimeLength"),
                 "last_charge_energy": log.get("currentChargeQuantity"),
+                "_cloud_session": reported_fields(log, SESSION_FIELDS),
             }
         except (CloudAuthenticationError, CloudIdentityError, CloudRateLimitedError, BudgetCancelled, TimeoutError):
             raise
@@ -1371,6 +1377,38 @@ class SemsApi:
         except Exception as exc:  # noqa: BLE001
             _LOGGER.error("SEMS fetch_stations failed: %s", exc)
             return []
+
+    @_serialized_web_request
+    def fetch_cloud_information_report(self, wallbox_sn: str) -> dict:
+        """Read the SEMS device report time; never substitute request time."""
+        plant_id = self._ensure_plant_id()
+        if not plant_id or not self._ensure_web_token():
+            return {}
+        response = self._request_gate.request(
+            requests.get,
+            self._eu_url(f"sems-plant/api/equipments/{wallbox_sn}/information"),
+            headers=self._build_web_headers(),
+            params={"deviceType": "EV_CHARGER", "pwId": plant_id},
+            timeout=request_timeout(_RequestTimeout), allow_redirects=False,
+        )
+        body = _response_json(response)
+        if str(body.get("code")) != "00000":
+            return {}
+        return information_fields(wallbox_sn, body.get("data"))
+
+    def fetch_cloud_device_report(self, wallbox_sn: str) -> dict:
+        """Read counters only from one matching charger in the configured plant."""
+        plant_id = self._ensure_plant_id()
+        if not plant_id:
+            return {}
+        devices = self.fetch_ev_chargers(plant_id)
+        matches = [item for item in devices if isinstance(item, dict)
+                   and item.get("sn") == wallbox_sn
+                   and item.get("deviceType") == "EV_CHARGER"
+                   and str(item.get("stationId")) == str(plant_id)]
+        if len(matches) != 1:
+            return {}
+        return reported_fields(matches[0], DEVICE_FIELDS)
 
     @_serialized_web_request
     def fetch_ev_chargers(self, station_id: str | None = None) -> list[dict]:

@@ -49,6 +49,9 @@ async def async_setup_entry(
         entities.append(SemsPowerSensor(coordinator, sn))
         entities.append(SemsChargePowerLimitSensor(coordinator, sn))
         entities.append(SemsChargeDurationSensor(coordinator, sn))
+        if conn_type == "cloud":
+            from .cloud_sensors import cloud_sensors
+            entities.extend(cloud_sensors(coordinator, sn))
         # Add Modbus-specific sensors when running in local Modbus mode
         if conn_type == CONN_TYPE_MODBUS:
             entities.extend([

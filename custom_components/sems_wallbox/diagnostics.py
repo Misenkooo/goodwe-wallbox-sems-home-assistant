@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 import time
 
+from .cloud_fields import DEVICE_FIELDS, DETAIL_FIELDS, SESSION_FIELDS, INFORMATION_FIELDS, reported_fields
+
 _NUMERIC_FIELDS = (
     "power",
     "set_charge_power",
@@ -50,6 +52,13 @@ async def async_get_config_entry_diagnostics(hass, entry):
         if getattr(coordinator, "local", False)
         else ("modbus" if runtime.get("connection_type") == "modbus" else "cloud"),
         "measurements": {key: _number(values.get(key)) for key in _NUMERIC_FIELDS},
+    }
+    result["cloud_reports"] = {
+        name.removeprefix("_cloud_"): reported_fields(values.get(name), fields)
+        for name, fields in (("_cloud_device", DEVICE_FIELDS),
+                             ("_cloud_detail", DETAIL_FIELDS),
+                             ("_cloud_session", SESSION_FIELDS),
+                             ("_cloud_information", INFORMATION_FIELDS))
     }
     confirmation = getattr(coordinator, "write_confirmation", None)
     if confirmation is not None:
